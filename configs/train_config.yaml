@@ -1,0 +1,72 @@
+# Fabric-AOI Training & Inference Configuration
+project:
+  name: "Fabric-AOI"
+  seed: 42
+
+data:
+  dataset_type: "aitex"                      # "aitex" | "mvtec" | "folder"
+  kaggle_dataset: "nexuswho/aitex-fabric-image-database"
+  raw_dir: "data/raw/aitex"
+  samples_dir: "data/samples"
+  patch_size: 256
+  patch_stride: 192                          # Stride along 4096x256 AITEX strips
+  min_patch_std: 3.0                         # Skip near-blank/black border patches
+  in_channels: 3                             # 3 (RGB) works for both AITEX & MVTec Carpet/Grid
+  val_split: 0.15
+  num_workers: 0                             # Patches live in RAM; avoids Linux OpenCV fork deadlock
+
+augmentation:
+  horizontal_flip: true
+  vertical_flip: true
+  random_rotate_90: true
+  brightness_jitter: 0.08
+  contrast_jitter: 0.08
+  # Self-supervised denoising / pseudo-defect inpainting during training:
+  # Corrupts clean input patch with synthetic yarn breaks/stains/noise while
+  # targeting the clean original patch so the AE repairs defects instead of copying them.
+  synthetic_defect_prob: 0.65
+  gaussian_noise_std: 0.02
+
+model:
+  name: "FabricResAutoencoder"
+  base_channels: 32
+  bottleneck_channels: 48
+  latent_dropout: 0.15
+
+loss:
+  l1_weight: 0.50
+  ssim_weight: 0.50
+  ssim_window_size: 11
+
+training:
+  epochs: 50
+  batch_size: 32
+  learning_rate: 1.0e-3
+  weight_decay: 1.0e-4
+  lr_scheduler: "cosine"
+  min_lr: 1.0e-5
+  grad_clip_norm: 1.0
+  mixed_precision: true
+  early_stopping_patience: 15
+
+inference:
+  ssim_map_weight: 0.65                      # Combine (1 - SSIM_map) and L1 residual
+  l1_map_weight: 0.35
+  gaussian_blur_sigma: 2.5
+  baseline_percentile: 35.0                  # Per-patch healthy fabric floor subtraction
+  threshold_percentile: 99.5                 # Fallback adaptive threshold if fixed threshold unset
+  threshold_std_k: 4.5                       # mean + k * std calibrated on validation normal patches
+  min_defect_area: 45                        # Minimum contour area in pixels (on 256x256 patch)
+  morph_kernel_size: 5
+
+density_fft:
+  default_fov_width_cm: 2.5                  # Physical width of captured patch (cm)
+  min_threads_per_5cm: 15.0
+  max_threads_per_5cm: 450.0
+  angle_tolerance_deg: 25.0
+
+paths:
+  checkpoints_dir: "outputs/checkpoints"
+  results_dir: "outputs/results"
+  logs_dir: "logs"
+  best_model_name: "fabric_res_ae_best.pt"

@@ -1,0 +1,53 @@
+# Byte-compiled / optimized / DLL files
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+
+# Virtual environments & packaging
+.venv/
+venv/
+env/
+ENV/
+build/
+dist/
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Jupyter & IDE
+.ipynb_checkpoints/
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Raw datasets & downloaded archives (keep lightweight data/samples/)
+data/raw/
+*.zip
+*.tar
+*.tar.gz
+*.tgz
+
+# Local smoke-test temporary artifacts
+outputs/checkpoints/smoke_*
+outputs/results/smoke_*
+logs/smoke_*
+
+# Kaggle local temp download cache (if any)
+kaggle/output_tmp/
+
+# Secrets / credentials (NEVER commit API tokens)
+kaggle.json
+.env
+
+# Large model archives (>100MB safeguard); keep lightweight best .pt if <100MB,
+# and ALWAYS keep logs/ and outputs/results/*.png for GitHub display.
+*.onnx
+*.safetensors
+!logs/
+!logs/training_log.csv
+!logs/experiment_log.md
+!outputs/results/
+!outputs/results/*.png

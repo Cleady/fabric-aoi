@@ -1,0 +1,121 @@
+{
+  "hardware": {
+    "gpu_name": "Tesla T4",
+    "gpu_vram_gb": 14.56,
+    "pytorch_version": "2.11.0+cu130",
+    "python_version": "3.13.16",
+    "opencv_version": "4.14.0"
+  },
+  "dataset": {
+    "name": "AITEX Fabric Image Database (nexuswho/aitex-fabric-image-database)",
+    "train_patches": 2322,
+    "val_patches": 309,
+    "defect_test_patches": 102,
+    "patch_size": 256
+  },
+  "model": {
+    "name": "FabricResAutoencoder (Custom From Scratch, Zero Pre-trained)",
+    "total_params": 3378339,
+    "trainable_params": 3378339,
+    "checkpoint_size_mb": 12.97
+  },
+  "training": {
+    "epochs_ran": 60,
+    "best_epoch": 59,
+    "total_train_sec": 3436.22,
+    "best_train_loss": 0.079805,
+    "best_val_loss": 0.074742,
+    "best_val_l1": 0.025753,
+    "best_val_ssim": 0.87627,
+    "best_val_psnr": 29.5142,
+    "calibration": {
+      "pixel_mean": 0.018944,
+      "pixel_std": 0.049924,
+      "pixel_threshold": 0.394264,
+      "image_mean": 0.152778,
+      "image_std": 0.156203,
+      "image_threshold": 0.543287
+    }
+  },
+  "evaluation": {
+    "image_auroc": 0.6229,
+    "pixel_auroc": 0.7466,
+    "image_precision": 0.587,
+    "image_recall": 0.2647,
+    "image_f1": 0.3649,
+    "avg_inference_ms": 18.503,
+    "fps": 54.0
+  },
+  "density_fft": {
+    "synthetic_gt_warp_140_weft_110": {
+      "warp_measured": 139.91,
+      "weft_measured": 109.84,
+      "warp_snr": 18.16,
+      "weft_snr": 18.09
+    },
+    "real_aitex_fov_2_5cm": {
+      "warp_measured": 25.62,
+      "weft_measured": 56.84,
+      "warp_snr": 3.91,
+      "weft_snr": 4.61
+    }
+  },
+  "exported_visuals": [
+    {
+      "file": "detect_01_Cut_Selvage_0101_022_03.png",
+      "type": "Cut_Selvage",
+      "score": 0.3682,
+      "iou": 0.213,
+      "is_defect": true
+    },
+    {
+      "file": "detect_02_Broken_End_0005_002_01.png",
+      "type": "Broken_End",
+      "score": 0.4564,
+      "iou": 0.0,
+      "is_defect": true
+    },
+    {
+      "file": "detect_03_Broken_Yarn_0016_006_02.png",
+      "type": "Broken_Yarn",
+      "score": 0.4833,
+      "iou": 0.0,
+      "is_defect": true
+    },
+    {
+      "file": "detect_04_Broken_Pick_0103_010_03.png",
+      "type": "Broken_Pick",
+      "score": 0.2406,
+      "iou": 0.0,
+      "is_defect": false
+    },
+    {
+      "file": "detect_05_Weft_Curling_0021_016_03.png",
+      "type": "Weft_Curling",
+      "score": 0.3231,
+      "iou": 0.0,
+      "is_defect": false
+    },
+    {
+      "file": "detect_06_Fuzzyball_0022_019_02.png",
+      "type": "Fuzzyball",
+      "score": 0.57,
+      "iou": 0.0,
+      "is_defect": true
+    },
+    {
+      "file": "detect_07_Normal_OK_01.png",
+      "type": "Normal_OK",
+      "score": 0.0386,
+      "iou": null,
+      "is_defect": false
+    },
+    {
+      "file": "detect_08_Normal_OK_02.png",
+      "type": "Normal_OK",
+      "score": 0.0387,
+      "iou": null,
+      "is_defect": false
+    }
+  ]
+}
