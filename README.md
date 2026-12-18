@@ -50,13 +50,19 @@ fabric-aoi/
 
 ### 1. Module 1 — Thuật toán 2D FFT Đếm mật độ sợi (`src/density/fft_counter.py`)
 - **Khử nền chiếu sáng & cửa sổ hóa:** Áp dụng Gaussian Illumination Detrending ($\sigma = 15.0$) kết hợp cửa sổ **2D Hann Window** nhằm loại bỏ nhiễu ánh sáng không đều và triệt tiêu rò rỉ biên (spectral leakage) dạng chữ thập trên phổ 2D.
-- **Lọc thông dải vật lý (Physical Bandpass Ring):** Quy đổi mật độ sợi mục tiêu $D \in [15, 450]$ sợi/5cm sang miền tần số không gian $f_{\text{cyc/px}} = (D \cdot \text{cm\_per\_pixel}) / 5.0$, tìm đỉnh độc lập trong 2 nón góc $\pm 25^\circ$ quanh trục $+f_x$ (sợi dọc — *warp*) và $+f_y$ (sợi ngang — *weft*).
+- **Lọc thông dải vật lý (Physical Bandpass Ring):** Quy đổi mật độ sợi mục tiêu $D \in [15, 450]$ sợi/5cm sang miền tần số không gian:
+
+$$f = \frac{D \cdot s}{5.0}, \qquad s = \frac{\text{FOV (cm)}}{W \text{ (px)}}$$
+
+  sau đó tìm đỉnh độc lập trong 2 nón góc $\pm 25^\circ$ quanh trục $+f_x$ (sợi dọc — *warp*) và $+f_y$ (sợi ngang — *weft*).
 - **Chống nhầm hài & tinh chỉnh sub-pixel:** Kiểm tra năng lượng tại bán tần số $f/2$ để tránh bắt nhầm hài bậc 2, sau đó nội suy parabol 1D dưới mức pixel để đạt độ chính xác cao.
 
 ### 2. Module 2 — Kiến trúc & Cơ chế Bắt lỗi Tự dựng (`src/models/fabric_net.py`, `src/infer.py`)
 - **Không dùng pre-trained backbone & không dùng shallow skip-connection:** Toàn bộ mạng khởi tạo Kaiming Normal và huấn luyện từ đầu trên tập ảnh vải sạch; loại bỏ skip-connection nông để ngăn mô hình sao chép trực tiếp vùng lỗi sang ảnh tái tạo.
 - **Self-Supervised Denoising Inpainting (`src/dataset.py`):** Trong lúc huấn luyện, tiêm ngẫu nhiên 4 dạng dị tật giả lập (đứt sợi dọc/ngang, vết bẩn elip, khuyết sợi/lỗ thủng, nhòe kết cấu) vào **65% ảnh đầu vào** trong khi nhãn mục tiêu là **ảnh vải sạch** — buộc mạng học tái tạo đúng mạng lưới sợi và vá lỗi.
-- **Hàm Loss kết hợp:** $\mathcal{L} = 0.50 \cdot \mathcal{L}_{L1}(\hat{x}, x) + 0.50 \cdot (1 - \text{SSIM}_{11\times 11}(\hat{x}, x))$ nhạy đồng thời với sai lệch độ sáng lẫn cấu trúc sợi dệt.
+- **Hàm Loss kết hợp** nhạy đồng thời với sai lệch độ sáng lẫn cấu trúc sợi dệt:
+
+$$\mathcal{L}(\hat{x}, x) = 0.50 \cdot \mathcal{L}_{1}(\hat{x}, x) + 0.50 \cdot \bigl(1 - \text{SSIM}_{11\times 11}(\hat{x}, x)\bigr)$$
 - **Tạo bản đồ lỗi & Khoanh vùng (`src/infer.py`):** Tính `0.65*(1 - SSIM_map) + 0.35*L1_map` → làm mượt Gaussian ($\sigma=2.5$) → trừ sàn nền sạch phân vị `35%` theo từng patch (`Excess Anomaly Map`) → phân ngưỡng hiệu chuẩn trên tập validation → lọc hình thái học (`MORPH_OPEN` → `MORPH_CLOSE`, kernel `5×5`) → trích xuất contour/bounding box (diện tích $\ge 45$ px).
 
 ---

@@ -56,7 +56,7 @@
 | **Chia tập (Leak-free)** | Train normal / Val normal / Defect test | `2,322` / `309` / `102` patches (tách ở cấp dải vải, theo từng nhóm vải) |
 | **Augmentation vải** | Flip H/V, Rotate 90°, Brightness/Contrast jitter | `True`, `True`, `±0.08` |
 | **Self-Supervised Inpainting** | Xác suất tiêm lỗi giả lập / Gaussian noise std | `p = 0.65` (4 kiểu: đứt sợi, vết bẩn elip, khuyết vùng, nhòe kết cấu) / `0.02` |
-| **Hàm Loss kết hợp** | $\mathcal{L} = w_1 \mathcal{L}_{L1} + w_2 (1 - \text{SSIM}_{11\times 11})$ | $w_1 = 0.50$, $w_2 = 0.50$, cửa sổ Gaussian `11×11` ($\sigma = 1.5$) |
+| **Hàm Loss kết hợp** | `0.50 * L1 + 0.50 * (1 - SSIM)` | $w_1 = 0.50$, $w_2 = 0.50$, cửa sổ Gaussian `11×11` ($\sigma = 1.5$) |
 | **Tối ưu hóa** | Optimizer / Initial LR / Min LR / Weight Decay | `AdamW` / `1.0e-3` / `1.0e-5` (CosineAnnealing) / `1.0e-4` |
 | **Huấn luyện** | Epochs / Batch size / AMP / Grad Clip / Patience | `60` / `32` / `FP16 Mixed Precision` / `1.0` / `18` |
 | **Bản đồ lỗi (Inference)** | Anomaly Map / Blur $\sigma$ / Baseline floor | `0.65*(1 - SSIM_map) + 0.35*L1_map` / `2.5` / trừ phân vị `35%` theo patch |
