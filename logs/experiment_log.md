@@ -1,4 +1,4 @@
-# Fabric-AOI — Experiment Log & Engineering Report
+# Fabric-AOI — Experiment Log, Model Specs & Engineering Work Log
 
 > **Ngày thực nghiệm:** 2026-12-18  
 > **Dự án:** Fabric-AOI (Automated Optical Inspection cho ngành dệt may)  
@@ -14,41 +14,75 @@
 | **Python** | 3.13.7 | 3.13.16 |
 | **PyTorch** | 2.12.0+cu132 | 2.11.0+cu130 |
 | **OpenCV** | 4.10.0 | 4.14.0 |
-| **Kaggle Kernel** | — | `cleadythomas/fabric-aoi-custom-ae-training` (v2) |
+| **Kaggle Kernel** | — | `cleadythomas/fabric-aoi-custom-ae-training` (Version 2) |
 | **Dataset** | Synthetic Plain-Weave (smoke-test) | **AITEX Fabric Image Database** (`nexuswho/aitex-fabric-image-database`) |
 | **Tổng thời gian train** | 4.0s (2 epochs smoke-test) | **3,436.22 giây (~57.3 phút / 60 epochs, ~56.7s/epoch)** |
 
 ---
 
-## 2. Kiến trúc Mô hình Tự dựng & Cấu hình Huấn luyện
+## 2. Chi tiết Kỹ thuật & Thông số Mô hình Tự dựng
 
 ### 2.1. Module 1 — Đếm mật độ sợi vải bằng 2D FFT (`src/density/fft_counter.py`)
-- **Pipeline xử lý tín hiệu:**
-  1. Chuyển ảnh xám & khử biến thiên ánh sáng chậm (Gaussian Illumination Detrending, `sigma = 15.0`).
-  2. Nhân cửa sổ **2D Hann Window** để triệt tiêu hiệu ứng rò rỉ biên (spectral cross-leakage).
-  3. Biến đổi **2D FFT** -> tính phổ biên độ log (`log(1 + |F(u, v)|)`).
-  4. Áp dụng **bộ lọc thông dải vật lý (Physical Bandpass Ring)** theo mật độ sợi `[15, 450] sợi / 5cm` kết hợp vùng tìm kiếm hình nón có dung sai góc xoay vải `±25°`.
-  5. Dò đỉnh cục bộ 2D (`maximum_filter`), kiểm tra loại bỏ hài bậc 2 (harmonic check), và tinh chỉnh đỉnh dưới mức pixel (sub-pixel parabolic interpolation).
+1. **Khử biến thiên ánh sáng (Illumination Detrending):** Chuyển ảnh xám $I(x, y)$ và trừ nền làm mượt Gaussian ($\sigma = 15.0$), sau đó chuẩn hóa Z-score để triệt tiêu độ chênh sáng do đèn chiếu không đều.
+2. **Cửa sổ 2D Hann Window:** Nhân với $W(x, y) = w_{\text{Hann}}(x) \cdot w_{\text{Hann}}(y)$ nhằm khử hiệu ứng rò rỉ biên (spectral cross-leakage) gây nhiễu hình chữ thập ở tâm phổ.
+3. **Biến đổi 2D FFT & Phổ biên độ Log:** Tính $M(u, v) = \log(1 + |\mathcal{F}\{I_{\text{win}}\}(u, v)|)$ sau khi dịch tâm DC bằng `fftshift`.
+4. **Bộ lọc thông dải vật lý (Physical Bandpass Ring) & Nón góc:**
+   - Quy đổi giới hạn mật độ thực tế $D \in [15, 450]$ sợi/5cm sang tần số không gian (cycles/pixel):
+     $$f_{\text{cyc/px}} = \frac{D_{\text{threads/5cm}} \cdot s_{\text{cm/px}}}{5.0}, \qquad s_{\text{cm/px}} = \frac{\text{FOV}_{\text{cm}}}{W_{\text{px}}}$$
+   - Quét riêng vùng nón góc $\pm 25^\circ$ quanh trục $+f_x$ (sợi dọc — *warp*) và $+f_y$ (sợi ngang — *weft*) để chống sai lệch khi vải hơi nghiêng.
+5. **Dò đỉnh 2D + Kiểm tra hài bậc 2 + Nội suy Sub-pixel:** Tìm cực đại cục bộ `5×5`, kiểm tra xem bán tần số ($f/2$) có năng lượng $\ge 55\%$ đỉnh hay không (tránh bắt nhầm hài bậc 2), sau đó nội suy parabol 1D quanh đỉnh để đo chính xác dưới mức pixel.
 
-### 2.2. Module 2 — Mạng Bắt lỗi Vải tự dựng từ đầu (`src/models/fabric_net.py`)
-- **Cam kết kỹ thuật:** **0% pre-trained weights**, toàn bộ trọng số khởi tạo Kaiming Normal và huấn luyện hoàn toàn từ đầu trên tập vải sạch AITEX.
-- **Kiến trúc `FabricResAutoencoder`:**
-  - **Tổng số tham số:** **3,378,339 tham số** (100% trainable) | Dung lượng checkpoint `.pt`: **12.97 MB**.
-  - **Encoder (256 → 128 → 64 → 32):** `Conv2d + BatchNorm2d + LeakyReLU(0.1)` kết hợp `ResidualBlock` và chú ý kênh nhẹ `SEBlock` (Squeeze-and-Excitation). **Cố ý KHÔNG dùng skip-connection ở tầng nông** để tránh mạng sao chép nguyên vẹn vùng lỗi sang ảnh tái tạo.
-  - **Bottleneck (32×32×48):** Nén không gian kênh (256 → 48) + `Dropout2d(0.15)` + 2 khối **Dilated Residual Context Block** (`dilation = 2, 4`, vùng tiếp nhận >180px) giúp mạng học cấu trúc tuần hoàn toàn cục của mặt vải và nội suy vá lỗi.
-  - **Decoder (32 → 64 → 128 → 256):** Dùng `Upsample(mode="bilinear") + Conv3x3 + ResidualBlock` thay cho `ConvTranspose2d` nhằm triệt tiêu nhiễu ô bàn cờ (checkerboard artifacts) trên nền dệt sợi mịn.
-- **Hàm Loss kết hợp:**
-  $$\mathcal{L} = 0.50 \cdot \mathcal{L}_{L1}(\hat{x}, x) + 0.50 \cdot (1 - \text{SSIM}_{11\times11}(\hat{x}, x))$$
-- **Chiến lược huấn luyện tự giám sát (Self-Supervised Denoising Inpainting):**
-  - Chia dữ liệu tách biệt theo từng dải vải (strip-level split, không rò rỉ dữ liệu giữa train và val): **2,322 patch train** (`256×256`), **309 patch val sạch**, **102 patch defect test** (có ground-truth mask).
-  - Với xác suất `65%`, tiêm lỗi giả lập (đứt sợi ngang/dọc, vết bẩn elip, khuyết vùng, nhòe kết cấu sợi) chỉ vào **đầu vào**, trong khi **nhãn mục tiêu** là patch vải sạch -> ép mạng học tái tạo lại bề mặt vải hoàn hảo thay vì sao chép dị tật.
-  - Optimizer: `AdamW(lr=1e-3, wd=1e-4)` + `CosineAnnealingLR(eta_min=1e-5)` + `AMP (FP16)` + `Gradient Clipping (1.0)`.
+### 2.2. Module 2 — Bảng Phân rã Thông số Mô hình `FabricResAutoencoder` (`src/models/fabric_net.py`)
+- **Cam kết kỹ thuật:** **0% pre-trained weights**, toàn bộ trọng số khởi tạo Kaiming Normal (`a=0.1`, `fan_out`) và huấn luyện hoàn toàn từ đầu trên tập vải sạch AITEX.
+
+| Tầng / Khối | Cấu trúc chi tiết | Output Shape `(B, C, H, W)` | Số tham số | Tỷ trọng |
+| :--- | :--- | :---: | :---: | :---: |
+| **`stem`** | `Conv3x3(3→32)-BN-LReLU` + `ResBlock(32→32)` | `(1, 32, 256, 256)` | `19,488` | 0.58% |
+| **`enc1`** | `Conv4x4/s2(32→64)-BN-LReLU` + `ResBlock(64)` + `SEBlock` | `(1, 64, 128, 128)` | `107,976` | 3.20% |
+| **`enc2`** | `Conv4x4/s2(64→128)-BN-LReLU` + `ResBlock(128)` + `SEBlock` | `(1, 128, 64, 64)` | `430,992` | 12.76% |
+| **`enc3`** | `Conv4x4/s2(128→256)-BN-LReLU` + `ResBlock(256)` + `SEBlock` | `(1, 256, 32, 32)` | `1,722,144` | 50.98% |
+| **`bottleneck`** | `Conv3x3(256→48)` + `Dropout2d(0.15)` + `DilatedRes(d=2)` + `DilatedRes(d=4)` + `Conv3x3(48→256)` | `(1, 256, 32, 32)` | `306,768` | 9.08% |
+| **`dec1`** | `BilinearUp(×2)` + `Conv3x3(256→128)` + `ResBlock(128)` + `SEBlock` | `(1, 128, 64, 64)` | `594,832` | 17.61% |
+| **`dec2`** | `BilinearUp(×2)` + `Conv3x3(128→64)` + `ResBlock(64)` + `SEBlock` | `(1, 64, 128, 128)` | `148,936` | 4.41% |
+| **`dec3`** | `BilinearUp(×2)` + `Conv3x3(64→32)` + `ResBlock(32)` | `(1, 32, 256, 256)` | `37,056` | 1.10% |
+| **`head`** | `Conv3x3(32→32)-BN-LReLU` + `Conv3x3(32→3)` + `Sigmoid` | `(1, 3, 256, 256)` | `10,147` | 0.30% |
+| **TỔNG CỘNG** | **100% Trainable · Zero Shallow Skip Connections** | **Input/Output: `256×256×3`** | **`3,378,339`** | **100% (12.97 MB)** |
+
+### 2.3. Bảng Tham số Huấn luyện, Loss & Suy luận (Hyperparameters)
+
+| Nhóm cấu hình | Tham số | Giá trị áp dụng (Kaggle v2) |
+| :--- | :--- | :--- |
+| **Dữ liệu (AITEX)** | Patch size / Stride / Min patch std | `256×256` / `192` / `3.0` |
+| **Chia tập (Leak-free)** | Train normal / Val normal / Defect test | `2,322` / `309` / `102` patches (tách ở cấp dải vải, theo từng nhóm vải) |
+| **Augmentation vải** | Flip H/V, Rotate 90°, Brightness/Contrast jitter | `True`, `True`, `±0.08` |
+| **Self-Supervised Inpainting** | Xác suất tiêm lỗi giả lập / Gaussian noise std | `p = 0.65` (4 kiểu: đứt sợi, vết bẩn elip, khuyết vùng, nhòe kết cấu) / `0.02` |
+| **Hàm Loss kết hợp** | $\mathcal{L} = w_1 \mathcal{L}_{L1} + w_2 (1 - \text{SSIM}_{11\times 11})$ | $w_1 = 0.50$, $w_2 = 0.50$, cửa sổ Gaussian `11×11` ($\sigma = 1.5$) |
+| **Tối ưu hóa** | Optimizer / Initial LR / Min LR / Weight Decay | `AdamW` / `1.0e-3` / `1.0e-5` (CosineAnnealing) / `1.0e-4` |
+| **Huấn luyện** | Epochs / Batch size / AMP / Grad Clip / Patience | `60` / `32` / `FP16 Mixed Precision` / `1.0` / `18` |
+| **Bản đồ lỗi (Inference)** | Anomaly Map / Blur $\sigma$ / Baseline floor | `0.65*(1 - SSIM_map) + 0.35*L1_map` / `2.5` / trừ phân vị `35%` theo patch |
+| **Hậu xử lý** | Calibrated Threshold / Morphology / Min Area | `max(mean + 4.5*std, P99.5)` (`0.3943`) / Ellipse `5×5` Open→Close / `45 px` |
 
 ---
 
-## 3. Kết quả Định lượng (Kaggle Tesla T4)
+## 3. Nhật ký Làm việc (Engineering Work Log — 2026-12-18)
 
-### 3.1. Tiến trình Hội tụ Huấn luyện (Trích từ `logs/training_log.csv`)
+| Mốc | Thời gian | Hạng mục công việc | Quyết định kỹ thuật / Lỗi phát sinh & Cách khắc phục |
+| :---: | :---: | :--- | :--- |
+| **01** | `13:46` | Kiểm tra môi trường & khảo sát dữ liệu | Xác nhận local có Python `3.13.7`, PyTorch `2.12.0+cu132` (RTX 3060), OpenCV `4.10.0`, Kaggle CLI `2.2.5` (`~/.kaggle/kaggle.json` hợp lệ). Quét API Kaggle chọn bộ `nexuswho/aitex-fabric-image-database` (176 MB: 141 ảnh sạch, 106 ảnh lỗi, 107 mask). |
+| **02** | `13:48` | Khởi tạo cấu trúc dự án & Module 1 (2D FFT) | Tạo `configs/train_config.yaml`, `data/download_dataset.py`, `src/density/fft_counter.py`. Chạy kiểm chuẩn với ảnh vải dệt tổng hợp `140×110` sợi/5cm nghiêng `1.5°` + vignette sáng -> đo được `139.91×109.84` (sai số `< 0.15%`, SNR > 18). |
+| **03** | `13:50` | Xây dựng Module 2 & local smoke-test lần 1 | Dựng phiên bản đầu `FabricResAutoencoder` (4 tầng downsample xuống `16×16`, ~8.0M tham số). Khi chạy smoke-test nhận thấy 2 điểm cần cải thiện: (1) nén xuống `16×16` làm mất tần số sợi dệt mịn khiến ảnh tái tạo quá mượt, (2) không trừ nền `1 - SSIM` làm heatmap bị nền tím đồng đều (~0.50). |
+| **04** | `13:52` | Tinh chỉnh kiến trúc & smoke-test lần 2 | **Tái thiết kế kiến trúc:** chuyển sang 3 tầng downsample (`32×32`) + nén kênh cổ chai `256→48` + `Dropout2d(0.15)` + 2 khối `Dilated Residual (d=2, 4)` -> giảm tham số từ `8.0M` xuống **`3.38M`** nhưng tăng vùng tiếp nhận >180px để tái tạo sợi sắc nét. Bổ sung trừ nền phân vị `35%` (`Excess Anomaly Map`) -> smoke-test lần 2 chạy `4.0s` trên GPU, phát hiện 3/3 lỗi với heatmap nền đen sạch (`13.37 ms/ảnh`). |
+| **05** | `13:56` | Đóng gói Kaggle Notebook & đẩy v1 | Viết script tự động sinh `kaggle/kaggle_train.ipynb` đồng bộ 100% với `src/`. Chạy kiểm tra AST trước khi push phát hiện lỗi chuỗi trích dẫn `""""` ở cuối YAML -> sửa ngay trước khi đẩy **Version 1** lên Kaggle GPU. |
+| **06** | `14:10` | Debug sự cố treo trên Kaggle v1 & đẩy v2 | Quan sát v1 chạy quá lâu không sinh output; chẩn đoán nguyên nhân kinh điển trên Linux: **OpenCV khởi tạo thread pool trước khi PyTorch `DataLoader(num_workers=2)` gọi `os.fork()` gây deadlock**. Khắc phục dứt điểm bằng `num_workers=0` + `cv2.setNumThreads(0)` + `cv2.ocl.setUseOpenCL(False)` (do toàn bộ patch đã nằm trên RAM) và đồng bộ vào `src/dataset.py`, `configs/train_config.yaml`. Đẩy **Version 2** lên Kaggle GPU. |
+| **07** | `14:11–15:11` | Giám sát huấn luyện full 60 epochs trên Tesla T4 | Đọc live SSE log stream từ Kaggle API: xác nhận máy chạy đúng **Tesla T4 (14.56 GB)**, `2,322` patch train / `309` val / `102` defect. Mạng hội tụ mượt: `Val SSIM` tăng từ `0.2998` (Ep 1) → `0.5246` (Ep 10) → `0.8007` (Ep 14) → `0.8577` (Ep 32) → **`0.8763` / `PSNR 29.51 dB`** (Ep 59). |
+| **08** | `15:12` | Kéo toàn bộ output & kiểm thử local | Chạy `kaggle kernels output` tải về `fabric_res_ae_best.pt` (`12.97 MB`), `training_log.csv`, `loss_curve.png`, `eval_summary.json`, 2 ảnh FFT và 8 ảnh nhận diện 4 khung hình. Xác minh chạy `src/infer.py` trên máy local bằng checkpoint vừa tải từ Kaggle thành công. |
+| **09** | `15:15` | Báo cáo thực nghiệm, README & đóng gói GitHub | Tổng hợp phân tích điểm mạnh/yếu, thiết kế lộ trình Giai đoạn 2, hoàn thiện `.gitignore`, `README.md`, `logs/experiment_log.md`, khởi tạo `git init -b main` và commit sạch toàn bộ mã nguồn + kết quả. |
+
+---
+
+## 4. Kết quả Định lượng (Kaggle Tesla T4)
+
+### 4.1. Tiến trình Hội tụ Huấn luyện (Trích từ `logs/training_log.csv`)
 
 | Epoch | Train Loss | Train SSIM | Val Loss | Val L1 | Val SSIM (↑) | Val PSNR (↑) | LR |
 | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
@@ -60,20 +94,20 @@
 | **59 (Best)** | **0.0798** | **0.8712** | **0.0747** | **0.0258** | **0.8763** | **29.51 dB** | **`1.27e-5`** |
 | 60 | 0.0791 | 0.8725 | 0.0751 | 0.0261 | 0.8758 | 29.43 dB | `1.07e-5` |
 
-### 3.2. Bảng Tổng hợp Chỉ số Đánh giá Toàn hệ thống
+### 4.2. Bảng Tổng hợp Chỉ số Đánh giá Toàn hệ thống
 
 | Hạng mục / Chỉ số | Giá trị đo được | Ghi chú |
 | :--- | :---: | :--- |
 | **Best Validation Loss (`L1 + 1-SSIM`)** | **0.0747** | Đạt tại Epoch 59/60 |
 | **Best Validation SSIM / PSNR** | **0.8763 / 29.51 dB** | Tái tạo rõ mạng lưới sợi dệt dù không dùng skip-connection nông |
-| **Pixel-level AUROC (toàn bộ 102 defect AITEX)** | **0.7466** | Không phụ thuộc ngưỡng (threshold-free) |
+| **Pixel-level AUROC (toàn bộ 102 defect AITEX)** | **0.7466** | Đánh giá không phụ thuộc ngưỡng (threshold-free) |
 | **Image-level AUROC (102 defect vs 150 val normal)** | **0.6229** | Gộp chung cả 7 loại nền vải khác nhau của AITEX |
-| **Image Precision / Recall / F1 (tại global thr = 0.3943)** | **0.5870 / 0.2647 / 0.3649** | Recall thấp do ngưỡng toàn cục bị kéo cao bởi nền vải chéo thô `fabric_02` |
+| **Image Precision / Recall / F1 (tại global thr = 0.3943)** | **0.5870 / 0.2647 / 0.3649** | Recall bị kéo thấp do ngưỡng toàn cục chịu ảnh hưởng nền vải chéo thô `fabric_02` |
 | **Thời gian Inference trung bình (Kaggle Tesla T4)** | **18.50 ms / ảnh (54.0 FPS)** | Bao gồm forward pass + tính SSIM/L1 anomaly map + morphology |
 | **2D FFT Đếm mật độ sợi (Synthetic chuẩn 140×110)** | **139.91 × 109.84 sợi/5cm** | Sai số **< 0.15%**, SNR > 18.0 (`outputs/results/density_test.png`) |
 | **2D FFT Đếm mật độ sợi (Ảnh AITEX thật, FOV 2.5cm)** | **25.62 × 56.84 sợi/5cm** | SNR = 3.91 / 4.61 (`outputs/results/density_aitex_real.png`) |
 
-### 3.3. Chi tiết Các Mẫu Nhận diện Xuất ra (`outputs/results/detect_*.png`)
+### 4.3. Chi tiết 8 Mẫu Nhận diện Xuất ra (`outputs/results/detect_*.png`)
 
 | Ảnh kết quả | Loại lỗi (AITEX) | Anomaly Score | Ngưỡng (Thr) | Kết luận | Nhận xét trực quan |
 | :--- | :--- | :---: | :---: | :---: | :--- |
@@ -88,31 +122,22 @@
 
 ---
 
-## 4. Phân tích Điểm mạnh & Điểm yếu trên Vải Trơn
+## 5. Phân tích Điểm mạnh, Điểm yếu & Lộ trình Nâng cấp Giai đoạn 2
 
-### Điểm mạnh đã chứng minh
-1. **Tự học cấu trúc dệt mà không cần pre-trained backbone:** Chỉ với 3.38M tham số (12.97 MB), `FabricResAutoencoder` hội tụ mượt tới `Val SSIM = 0.8763` (`PSNR = 29.51 dB`) từ tập vải sạch AITEX. Trên các nền vải trơn mịn (`fabric_03`), mạng tái tạo chính xác từng mắt sợi và **vá xóa gần như hoàn toàn** lỗi `Cut Selvage`, `Weft Curling` và `Broken Pick`, tạo tỷ số tín hiệu/nhiễu (SNR) cao gấp **6–10 lần** so với mẫu bình thường (`0.24–0.37` so với `0.0386`).
-2. **Tốc độ đáp ứng thời gian thực công nghiệp:** Đạt **18.5 ms/patch (~54 FPS)** trên GPU tầm trung (Tesla T4), đủ năng lực tích hợp trực tiếp vào dây chuyền camera quét dòng (line-scan AOI) sau khi tối ưu TensorRT/ONNX.
-3. **Module 2D FFT cực kỳ chính xác trên dệt thoi chuẩn:** Đạt sai số **< 0.15%** trên mẫu chuẩn hiệu chuẩn (139.91/140 và 109.84/110 sợi/5cm) bất chấp độ nghiêng vải và ánh sáng không đồng đều.
+### Điểm mạnh trên vải trơn
+1. **Học trọn cấu trúc sợi từ con số 0 (3.38M params / 12.97 MB):** Đạt `Val SSIM = 0.8763` (`PSNR = 29.51 dB`). Trên vải trơn mịn (`fabric_03`), mô hình vá sạch hoàn toàn lỗi `Cut Selvage`, `Weft Curling` và `Broken Pick`, tạo SNR gấp **6–10 lần** vải bình thường (`0.24–0.37` vs `0.0386`).
+2. **Đạt tốc độ thời gian thực:** `18.50 ms/patch` (~54 FPS trên Tesla T4), phù hợp triển khai line-scan AOI công nghiệp.
+3. **2D FFT chính xác cao (< 0.15% sai số)** trên cấu trúc dệt thoi chuẩn, chịu được góc nghiêng nhẹ và ánh sáng không đồng đều.
 
-### Điểm yếu & Hạn chế kỹ thuật cần khắc phục
-1. **Ngưỡng toàn cục (Global Threshold) dùng chung cho nhiều mã vải (SKU):** Bộ AITEX trộn 7 kiểu dệt rất khác nhau (từ vải trơn mịn đến vải chéo twill thô có độ tương phản cao như `fabric_02`). Việc hiệu chuẩn 1 ngưỡng duy nhất (`0.3943`) bị kéo lên rất cao bởi nền twill thô, làm bỏ sót (False Negative) các lỗi rõ nét trên vải trơn mịn như `Weft Curling` (`0.3231`) và `Broken Pick` (`0.2406`), kéo Recall toàn bộ xuống `26.5%`.
-2. **Hiện tượng "Identity Shortcut" với lỗi sáng có kích thước lớn:** Với lỗi `Broken_Yarn (0016_006_02)` (dải sợi trắng dày và dài), nút thắt cổ chai `32×32×48` vẫn còn đủ dung lượng không gian để sao chép một phần độ sáng của sợi lỗi sang ảnh tái tạo -> làm giảm chênh lệch lỗi ngay tại vị trí sợi trắng.
-3. **2D FFT trên vải dệt chéo (Twill):** Như thấy ở `outputs/results/density_aitex_real.png`, vải twill tạo ra các đỉnh năng lượng chéo cực mạnh ở góc `~±35°`, nằm ngoài vùng hình nón mặc định `±25°` quanh trục ngang/dọc -> cần bổ sung bước tự xoay góc chính (principal orientation alignment) bằng Radon/polar FFT.
+### Điểm yếu phát hiện qua thực nghiệm
+1. **Ngưỡng toàn cục dùng chung cho nhiều mã vải (SKU):** Trộn 7 loại vải AITEX dưới 1 ngưỡng (`0.3943`) bị kéo cao bởi vải chéo thô (`fabric_02`), gây bỏ sót các lỗi rất rõ trên vải trơn mịn (`Weft Curling = 0.3231`, `Broken Pick = 0.2406`).
+2. **Identity Shortcut ở lỗi sáng lớn (`Broken_Yarn 0016_006_02`):** Dải sợi trắng dày và dài vẫn lọt một phần qua nút cổ chai `32×32×48`.
+3. **Vải dệt chéo (Twill) trong 2D FFT:** Đỉnh phổ nằm lệch `~±35°` vượt ngoài nón góc mặc định `±25°`.
 
----
-
-## 5. Đề xuất Nâng cấp Giai đoạn 2 (Mở rộng sang Vải Có Họa tiết & Sản xuất thực tế)
-
-Để mở rộng hệ thống từ **vải trơn** sang **vải có họa tiết phức tạp (jacquard, sọc caro, hoa văn in lặp)** và đạt chuẩn nhà máy:
-
-1. **Hiệu chuẩn ngưỡng theo từng mã vải (Per-SKU Calibration):**
-   - Lưu bộ thống kê `(mean, std, percentile)` riêng cho mỗi mã cuộn vải/kiểu dệt ngay khi thay cuộn trên máy kiểm vải (chỉ cần chụp 10–20 khung hình đầu cuộn sạch để tự hiệu chuẩn trong < 2 giây).
-   - Chuẩn hóa bản đồ bất thường bằng Z-score cục bộ theo đặc trưng nền để nâng Recall từ ~26% lên >85% trên vải trơn mà vẫn giữ False Alarm Rate < 1%.
-2. **Nâng cấp kiến trúc chống Identity Copy cho Giai đoạn 2 (Vải có họa tiết):**
-   - **Memory-Augmented Autoencoder (MemAE / VQ-VAE):** Thay nút thắt cổ chai liên tục bằng bảng mã rời rạc (Discrete Codebook / Memory Bank) chỉ lưu các nguyên mẫu họa tiết sạch -> mọi dị tật dù lớn và sáng vẫn bắt buộc phải chiếu về mẫu họa tiết sạch gần nhất, triệt tiêu hoàn toàn hiện tượng copy lỗi.
-   - **Multi-Scale Feature Reconstruction / Student-Teacher (STPM / Reverse Distillation) tự train hoặc PatchCore cục bộ:** So sánh sai lệch trong không gian đặc trưng (feature-space) thay vì chỉ pixel/SSIM để chịu được dịch pha họa tiết (pattern phase shift) khi vải co giãn nhẹ.
-   - **Tích hợp mất mát miền tần số (2D FFT Frequency Loss):** Thêm thành phần `L1(|FFT(recon)| - |FFT(target)|)` vào hàm loss để ép mạng tái tạo đúng chu kỳ lặp của hoa văn dệt jacquard/sọc caro.
-3. **Tăng cường dữ liệu lỗi thực tế & Tự động hóa MLOps:**
-   - Bổ sung lỗi tổng hợp dạng **CutPaste / Perlin-Noise Texture Blending (DRAEM-style)** kết hợp nhánh **Segmentation Discriminative Head** nối tiếp sau Autoencoder (nhận cặp `[Original, Reconstructed]` -> dự đoán trực tiếp mask lỗi, giúp tăng mạnh Mask IoU và loại bỏ hoàn toàn bước chọn ngưỡng thủ công).
-   - Export sang **ONNX + TensorRT FP16** cho thiết bị biên (NVIDIA Jetson Orin) và tự động chạy kiểm thử hồi quy theo từng SKU.
+### Đề xuất nâng cấp Giai đoạn 2 (Vải có họa tiết & Chuẩn sản xuất)
+1. **Hiệu chuẩn ngưỡng theo từng mã vải (Per-SKU Calibration):** Tự hiệu chuẩn `(mean, std, percentile)` trên 10–20 khung hình sạch đầu cuộn (< 2 giây) kết hợp chuẩn hóa Z-score cục bộ.
+2. **Nâng cấp kiến trúc chống Identity Copy cho vải có họa tiết (Jacquard / Sọc caro / Hoa văn in):**
+   - **Memory-Augmented AE / VQ-VAE:** Rời rạc hóa không gian tiềm ẩn qua Codebook chỉ lưu nguyên mẫu hoa văn sạch, ép mọi dị tật phải chiếu về họa tiết sạch gần nhất.
+   - **2D FFT Frequency Loss:** Bổ sung `L1(|FFT(recon)| - |FFT(target)|)` vào hàm loss để giữ đúng chu kỳ lặp của hoa văn.
+   - **Discriminative Segmentation Head (DRAEM-style):** Ghép nhánh phân đoạn nhẹ nhận đầu vào `[Original, Reconstructed]` với lỗi tổng hợp Perlin-Noise để dự đoán trực tiếp mask lỗi (tăng mạnh Mask IoU, bỏ phụ thuộc ngưỡng thủ công).
+3. **Tối ưu triển khai Edge:** Xuất **ONNX + TensorRT FP16** cho NVIDIA Jetson Orin và bổ sung tự động xoay hướng chính (Radon/Polar FFT) cho Module 1 trên vải dệt chéo.
